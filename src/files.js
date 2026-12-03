@@ -79,7 +79,7 @@ const getFileStatus = ({ name, extension, size, type }) => {
   return "документ";
 };
 
-const collectFiles = async (directory) => {
+export const collectFiles = async (directory) => {
   const entries = await readdir(directory, { withFileTypes: true });
   const files = entries.filter((entry) => entry.isFile());
 
