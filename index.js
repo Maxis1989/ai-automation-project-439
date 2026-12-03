@@ -1,17 +1,17 @@
-import { processFiles } from './src/files.js';
-import { processContacts } from './src/contacts.js';
+﻿import { runFiles } from "./src/files.js";
+import { runContacts } from "./src/contacts.js";
 
 const commands = {
-  files: processFiles,
-  contacts: processContacts,
+  files: runFiles,
+  contacts: runContacts,
 };
 
-export const run = (commandName, inputDir = 'company-files', outputDir = 'out') => {
-  const command = commands[commandName];
+export const run = async ({ command, directory, out }) => {
+  const handler = commands[command];
 
-  if (!command) {
-    throw new Error(`Unknown command: ${commandName}`);
+  if (!handler) {
+    throw new Error(`Неизвестная команда: ${command}`);
   }
 
-  command(inputDir, outputDir);
+  await handler({ directory, out });
 };

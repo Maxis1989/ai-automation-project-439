@@ -1,3 +1,3 @@
-export const processContacts = (inputDir, outputDir) => {
-  console.log(`Command: contacts, Input: ${inputDir}, Output: ${outputDir}`);
+﻿export const runContacts = async ({ directory, out }) => {
+  console.log(`Команда contacts, папка ${directory}, результат в ${out}`);
 };

@@ -1,3 +1,3 @@
-export const processFiles = (inputDir, outputDir) => {
-  console.log(`Command: files, Input: ${inputDir}, Output: ${outputDir}`);
+﻿export const runFiles = async ({ directory, out }) => {
+  console.log(`Команда files, папка ${directory}, результат в ${out}`);
 };
