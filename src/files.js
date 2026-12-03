@@ -1,7 +1,8 @@
 ﻿import { createHash } from "node:crypto";
-import { readdir, stat } from "node:fs/promises";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { parse } from "csv-parse/sync";
+import { stringify } from "csv-stringify/sync";
 
 const TABLE_EXTENSIONS = [".csv", ".json"];
 const TEXT_EXTENSIONS = [".txt", ".md"];
@@ -14,6 +15,24 @@ const SUPPORTED_EXTENSIONS = [
   ".xlsx",
 ];
 const JUNK_NAMES = [".DS_Store", "Thumbs.db", "desktop.ini"];
+
+export const parseTable = (content, extension) => {
+  if (extension.toLowerCase() === ".json") {
+    const rows = JSON.parse(content);
+    const columns = rows.length > 0 ? Object.keys(rows[0]) : [];
+
+    return { columns, rows };
+  }
+
+  const [columns = [], ...rows] = parse(content, {
+    bom: true,
+    delimiter: [",", ";"],
+    skip_empty_lines: true,
+    relax_column_count: true,
+  });
+
+  return { columns, rows };
+};
 
 const normalizeFileName = (name) => {
   const extension = path.extname(name);
@@ -127,9 +146,56 @@ const findDuplicates = (files) => {
   return { duplicateCount: duplicates.length, groupCount: groups.size };
 };
 
-export const runFiles = async ({ directory }) => {
+const toRegistryPath = (filePath) => filePath.split(path.sep).join("/");
+
+const createRegistryRows = async (files) =>
+  Promise.all(
+    files.map(async (file) => {
+      let rowCount = "";
+      let columns = "";
+
+      if (file.type === "табличный документ" && file.status === "документ") {
+        const content = await readFile(file.path, "utf8");
+        const table = parseTable(content, file.extension);
+        rowCount = table.rows.length;
+        columns = table.columns.join("; ");
+      }
+
+      return [
+        toRegistryPath(file.path),
+        file.name,
+        file.type,
+        file.size,
+        file.hash,
+        file.status,
+        file.duplicateOf ? toRegistryPath(file.duplicateOf) : "",
+        rowCount,
+        columns,
+      ];
+    }),
+  );
+
+export const runFiles = async ({ directory, out = "./out" }) => {
   const files = await collectFiles(directory);
   const { duplicateCount, groupCount } = findDuplicates(files);
+  const registry = [
+    [
+      "путь",
+      "имя",
+      "тип",
+      "размер",
+      "хеш",
+      "статус",
+      "основная копия",
+      "строк",
+      "колонки",
+    ],
+    ...(await createRegistryRows(files)),
+  ];
+  await mkdir(out, { recursive: true });
+  const registryPath = path.join(out, "registry.csv");
+  await writeFile(registryPath, stringify(registry), "utf8");
+
   console.log(`Файлов найдено: ${files.length}`);
   console.log(
     `Табличных документов: ${files.filter((file) => file.type === "табличный документ").length}, ` +
@@ -142,4 +208,5 @@ export const runFiles = async ({ directory }) => {
       `посторонних: ${files.filter((file) => file.status === "постороннее").length}`,
   );
   console.log(`Дубликатов найдено: ${duplicateCount} в ${groupCount} группах`);
+  console.log(`Реестр: ${toRegistryPath(registryPath)}`);
 };
