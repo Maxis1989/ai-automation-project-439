@@ -80,12 +80,15 @@ const getFileStatus = ({ name, extension, size, type }) => {
 };
 
 export const collectFiles = async (directory) => {
-  const entries = await readdir(directory, { withFileTypes: true });
+  const entries = await readdir(directory, {
+    withFileTypes: true,
+    recursive: true,
+  });
   const files = entries.filter((entry) => entry.isFile());
 
   return Promise.all(
     files.map(async (file) => {
-      const filePath = path.join(directory, file.name);
+      const filePath = path.join(file.parentPath, file.name);
       const fileStats = await stat(filePath);
       const content = await readFile(filePath);
       const extension = path.extname(file.name);
