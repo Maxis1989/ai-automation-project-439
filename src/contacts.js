@@ -1,4 +1,6 @@
-﻿import { readFile } from "node:fs/promises";
+﻿import { mkdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { stringify } from "csv-stringify/sync";
 
 import { collectFiles, parseTable } from "./files.js";
 
@@ -122,7 +124,67 @@ const readContactExport = async (file, columnFields) => {
   return { records: normalizedRecords, unknownColumns, rejectedValueCount };
 };
 
-export const runContacts = async ({ directory }) => {
+const mergeContacts = (records) => {
+  const contactsByKey = new Map();
+  let recordsWithoutIdentity = 0;
+
+  for (const record of records) {
+    const key = record.телефон
+      ? `телефон:${record.телефон}`
+      : record.почта
+        ? `почта:${record.почта}`
+        : "";
+
+    if (!key) {
+      recordsWithoutIdentity += 1;
+      continue;
+    }
+
+    const contact = contactsByKey.get(key);
+
+    if (!contact) {
+      contactsByKey.set(key, {
+        имя: record.имя,
+        телефон: record.телефон,
+        почта: record.почта,
+        источники: [record.источник],
+      });
+      continue;
+    }
+
+    contact.имя ||= record.имя;
+    contact.телефон ||= record.телефон;
+    contact.почта ||= record.почта;
+
+    if (!contact.источники.includes(record.источник)) {
+      contact.источники.push(record.источник);
+    }
+  }
+
+  return {
+    contacts: [...contactsByKey.values()],
+    recordsWithoutIdentity,
+  };
+};
+
+const writeContacts = async (contacts, out) => {
+  const rows = [
+    ["имя", "телефон", "почта", "источники"],
+    ...contacts.map((contact) => [
+      contact.имя,
+      contact.телефон,
+      contact.почта,
+      contact.источники.join("; "),
+    ]),
+  ];
+  await mkdir(out, { recursive: true });
+  const outputPath = path.join(out, "contacts.csv");
+  await writeFile(outputPath, stringify(rows), "utf8");
+
+  return outputPath.split(path.sep).join("/");
+};
+
+export const runContacts = async ({ directory, out = "./out" }) => {
   const files = await collectFiles(directory);
   const tabularFiles = files
     .filter((file) => file.type === "табличный документ" && file.size > 0)
@@ -149,12 +211,20 @@ export const runContacts = async ({ directory }) => {
     console.log(`${file.name}: записей ${result.records.length}`);
   }
 
+  const { contacts, recordsWithoutIdentity } = mergeContacts(records);
+  const outputPath = await writeContacts(contacts, out);
+
   console.log(`Выгрузок прочитано: ${exportCount}, записей: ${records.length}`);
-  console.log(`Отбраковано значений: ${rejectedValueCount}`);
+  console.log(`Уникальных контактов: ${contacts.length}`);
+  console.log(
+    `Отбраковано значений: ${rejectedValueCount}, записей без телефона и почты: ${recordsWithoutIdentity}`,
+  );
 
   if (unknownColumns.length > 0) {
     console.log(`Колонки без соответствия: ${unknownColumns.join(", ")}`);
   }
 
-  return records;
+  console.log(`Таблица: ${outputPath}`);
+
+  return contacts;
 };
