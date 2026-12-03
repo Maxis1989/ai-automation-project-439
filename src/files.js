@@ -3,6 +3,7 @@ import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parse } from "csv-parse/sync";
 import { stringify } from "csv-stringify/sync";
+import { writeReports } from "./reports.js";
 
 const TABLE_EXTENSIONS = [".csv", ".json"];
 const TEXT_EXTENSIONS = [".txt", ".md"];
@@ -144,12 +145,25 @@ const findDuplicates = (files) => {
   }
 
   const duplicates = sortedFiles.filter((file) => file.duplicateOf);
-  const groups = new Set(duplicates.map((file) => file.duplicateOf));
+  const duplicatesByPrimary = new Map();
 
-  return { duplicateCount: duplicates.length, groupCount: groups.size };
+  for (const duplicate of duplicates) {
+    const group = duplicatesByPrimary.get(duplicate.duplicateOf) ?? [];
+    group.push(duplicate);
+    duplicatesByPrimary.set(duplicate.duplicateOf, group);
+  }
+
+  const groups = [...duplicatesByPrimary.entries()].map(([primaryPath, group]) => ({
+    files: [filesByPath.get(primaryPath), ...group],
+    excessSize: group.reduce((total, file) => total + file.size, 0),
+  }));
+
+  return { duplicateCount: duplicates.length, duplicateGroups: groups };
 };
 
 const toRegistryPath = (filePath) => filePath.split(path.sep).join("/");
+const toRelativePath = (directory, filePath) =>
+  toRegistryPath(path.relative(directory, filePath));
 
 const createRegistryRows = async (files) =>
   Promise.all(
@@ -180,7 +194,61 @@ const createRegistryRows = async (files) =>
 
 export const runFiles = async ({ directory, out = "./out" }) => {
   const files = await collectFiles(directory);
-  const { duplicateCount, groupCount } = findDuplicates(files);
+  const { duplicateCount, duplicateGroups } = findDuplicates(files);
+  const typeCounts = {
+    tabular: files.filter((file) => file.type === "табличный документ").length,
+    text: files.filter((file) => file.type === "текстовый документ").length,
+    unparsed: files.filter((file) => file.type === "непарсимый").length,
+  };
+  const statusCounts = {
+    documents: files.filter((file) => file.status === "документ").length,
+    manualReview: files.filter((file) => file.status === "требует ручного разбора").length,
+    unrelated: files.filter((file) => file.status === "постороннее").length,
+  };
+  const manualReviewFiles = files
+    .filter((file) => file.status === "требует ручного разбора")
+    .map((file) => toRelativePath(directory, file.path));
+  const unrelatedFiles = files
+    .filter((file) => file.status === "постороннее")
+    .map((file) => toRelativePath(directory, file.path));
+  const reportData = {
+    totalFiles: files.length,
+    types: typeCounts,
+    statuses: statusCounts,
+    duplicateCount,
+    duplicateGroupCount: duplicateGroups.length,
+    manualReviewFiles,
+    unrelatedFiles,
+    duplicateGroups: duplicateGroups.map((group) => ({
+      files: group.files.map((file) => toRelativePath(directory, file.path)),
+      excessSizeBytes: group.excessSize,
+    })),
+  };
+  const reportText = [
+    `Файлов найдено: ${files.length}`,
+    `Табличных документов: ${typeCounts.tabular}, текстовых: ${typeCounts.text}, непарсимых: ${typeCounts.unparsed}`,
+    `Документов: ${statusCounts.documents}, требуют ручного разбора: ${statusCounts.manualReview}, посторонних: ${statusCounts.unrelated}`,
+    `Дубликатов найдено: ${duplicateCount} в ${duplicateGroups.length} группах`,
+    "",
+    `Требуют ручного разбора (${manualReviewFiles.length})`,
+    "",
+    "Программа эти файлы не прочитала, содержимое придётся посмотреть человеку.",
+    ...(manualReviewFiles.length > 0 ? manualReviewFiles.map((file) => `  ${file}`) : ["  Нет."]),
+    "",
+    `Посторонние файлы (${unrelatedFiles.length})`,
+    "",
+    "Эти файлы не относятся к документам компании.",
+    ...(unrelatedFiles.length > 0 ? unrelatedFiles.map((file) => `  ${file}`) : ["  Нет."]),
+    "",
+    `Группы дубликатов (${duplicateCount} в ${duplicateGroups.length} группах)`,
+    ...(duplicateGroups.length > 0
+      ? duplicateGroups.flatMap((group, index) => [
+          `  Группа ${index + 1} (лишний размер: ${group.excessSize} байт)`,
+          ...group.files.map((file) => `    ${toRelativePath(directory, file.path)}`),
+          "",
+        ])
+      : ["  Нет."]),
+  ].join("\n");
   const registry = [
     [
       "путь",
@@ -198,18 +266,17 @@ export const runFiles = async ({ directory, out = "./out" }) => {
   await mkdir(out, { recursive: true });
   const registryPath = path.join(out, "registry.csv");
   await writeFile(registryPath, stringify(registry), "utf8");
+  const reportPaths = await writeReports({ out, text: reportText, data: reportData });
 
   console.log(`Файлов найдено: ${files.length}`);
   console.log(
-    `Табличных документов: ${files.filter((file) => file.type === "табличный документ").length}, ` +
-      `текстовых: ${files.filter((file) => file.type === "текстовый документ").length}, ` +
-      `непарсимых: ${files.filter((file) => file.type === "непарсимый").length}`,
+    `Табличных документов: ${typeCounts.tabular}, текстовых: ${typeCounts.text}, непарсимых: ${typeCounts.unparsed}`,
   );
   console.log(
-    `Документов: ${files.filter((file) => file.status === "документ").length}, ` +
-      `требуют ручного разбора: ${files.filter((file) => file.status === "требует ручного разбора").length}, ` +
-      `посторонних: ${files.filter((file) => file.status === "постороннее").length}`,
+    `Документов: ${statusCounts.documents}, требуют ручного разбора: ${statusCounts.manualReview}, посторонних: ${statusCounts.unrelated}`,
   );
-  console.log(`Дубликатов найдено: ${duplicateCount} в ${groupCount} группах`);
+  console.log(`Дубликатов найдено: ${duplicateCount} в ${duplicateGroups.length} группах`);
   console.log(`Реестр: ${toRegistryPath(registryPath)}`);
+  console.log(`Отчёт: ${reportPaths.textPath}`);
+  console.log(`Отчёт для программ: ${reportPaths.jsonPath}`);
 };

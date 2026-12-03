@@ -3,6 +3,7 @@ import path from "node:path";
 import { stringify } from "csv-stringify/sync";
 
 import { collectFiles, parseTable } from "./files.js";
+import { writeReports } from "./reports.js";
 
 const columnMap = {
   имя: ["имя", "фио", "name"],
@@ -13,6 +14,8 @@ const EMPTY_VALUES = ["-", "—", "n/a", "null"];
 const DIGITS = "0123456789";
 
 const normalizeColumn = (column) => column.trim().toLowerCase();
+const compareFilePaths = (first, second) =>
+  first.path < second.path ? -1 : first.path > second.path ? 1 : 0;
 
 const getOptionalValue = (value) => {
   const normalizedValue = String(value ?? "").trim();
@@ -188,10 +191,11 @@ export const runContacts = async ({ directory, out = "./out" }) => {
   const files = await collectFiles(directory);
   const tabularFiles = files
     .filter((file) => file.type === "табличный документ" && file.size > 0)
-    .sort((first, second) => first.path.localeCompare(second.path));
+    .sort(compareFilePaths);
   const columnFields = getColumnFields();
   const records = [];
   const unknownColumns = [];
+  const exportSummaries = [];
   let exportCount = 0;
   let rejectedValueCount = 0;
 
@@ -204,6 +208,7 @@ export const runContacts = async ({ directory, out = "./out" }) => {
 
     exportCount += 1;
     records.push(...result.records);
+    exportSummaries.push({ name: file.name, records: result.records.length });
     rejectedValueCount += result.rejectedValueCount;
     unknownColumns.push(
       ...result.unknownColumns.map((column) => `${column} (${file.name})`),
@@ -212,7 +217,27 @@ export const runContacts = async ({ directory, out = "./out" }) => {
   }
 
   const { contacts, recordsWithoutIdentity } = mergeContacts(records);
-  const outputPath = await writeContacts(contacts, out);
+  const tablePath = await writeContacts(contacts, out);
+  const reportData = {
+    exportsRead: exportCount,
+    recordsRead: records.length,
+    uniqueContacts: contacts.length,
+    rejectedValues: rejectedValueCount,
+    recordsWithoutIdentity,
+    exports: exportSummaries,
+    columnsWithoutMapping: unknownColumns,
+  };
+  const reportText = [
+    `Из ${exportCount} выгрузок прочитано ${records.length} записей, после склейки осталось ${contacts.length} контактов.`,
+    "",
+    ...exportSummaries.map(({ name, records: recordCount }) => `  ${name}: записей ${recordCount}`),
+    "",
+    `Отбраковано значений: ${rejectedValueCount}, записей без телефона и почты: ${recordsWithoutIdentity}`,
+    ...(unknownColumns.length > 0
+      ? ["", `Колонки без соответствия: ${unknownColumns.join(", ")}`]
+      : []),
+  ].join("\n");
+  const reportPaths = await writeReports({ out, text: reportText, data: reportData });
 
   console.log(`Выгрузок прочитано: ${exportCount}, записей: ${records.length}`);
   console.log(`Уникальных контактов: ${contacts.length}`);
@@ -224,7 +249,9 @@ export const runContacts = async ({ directory, out = "./out" }) => {
     console.log(`Колонки без соответствия: ${unknownColumns.join(", ")}`);
   }
 
-  console.log(`Таблица: ${outputPath}`);
+  console.log(`Таблица: ${tablePath}`);
+  console.log(`Отчёт: ${reportPaths.textPath}`);
+  console.log(`Отчёт для программ: ${reportPaths.jsonPath}`);
 
   return contacts;
 };

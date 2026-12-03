@@ -11,22 +11,30 @@
 Учебный проект Хекслета: https://ru.hexlet.io/programs/ai-automation
 Как это должно работать: https://files.hexlet.app/a/fjioad
 
-## Стек
-
-- JavaScript
-
 ## Установка
 
-<!-- Опишите установку: клонирование, зависимости, переменные окружения -->
+Требуется Node.js 20.1 или новее и npm.
 
 ```bash
 git clone https://github.com/Maxis1989/ai-automation-project-439.git
 cd ai-automation-project-439
+npm install
 ```
 
-## Использование
+Исходные файлы компании находятся в `company-files/` и входят в репозиторий. Там есть документы, выгрузки контактов и вложенная папка `Архив/`.
 
-<!-- Добавьте примеры запуска и запись asciinema — именно это смотрит работодатель -->
+## Запуск
+
+Выполняйте команды из корня проекта:
+
+```bash
+node bin/file-automation.js files ./company-files --out ./out
+node bin/file-automation.js contacts ./company-files --out ./out
+```
+
+Команда `files` создаёт `out/registry.csv` и отчёты `out/report.txt` и `out/report.json`. Команда `contacts` создаёт `out/contacts.csv` и перезаписывает отчёты данными о контактах. Если параметр `--out` не указан, результаты сохраняются в `./out`.
+
+Реестр содержит сведения о документах, а таблица контактов — объединённые и нормализованные записи. Отчёты относятся к последней запущенной команде.
 
 ---
 
