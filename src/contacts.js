@@ -7,8 +7,67 @@ const columnMap = {
   телефон: ["телефон", "моб. телефон", "phone"],
   почта: ["почта", "e-mail", "email"],
 };
+const EMPTY_VALUES = ["-", "—", "n/a", "null"];
+const DIGITS = "0123456789";
 
 const normalizeColumn = (column) => column.trim().toLowerCase();
+
+const getOptionalValue = (value) => {
+  const normalizedValue = String(value ?? "").trim();
+
+  if (!normalizedValue || EMPTY_VALUES.includes(normalizedValue.toLowerCase())) {
+    return "";
+  }
+
+  return normalizedValue;
+};
+
+const normalizePhone = (value) => {
+  const optionalValue = getOptionalValue(value);
+
+  if (!optionalValue) {
+    return { value: "", rejected: false };
+  }
+
+  const digits = [...optionalValue].filter((character) => DIGITS.includes(character)).join("");
+
+  if (digits.length !== 10 && digits.length !== 11) {
+    return { value: "", rejected: true };
+  }
+
+  return {
+    value: digits.length === 10 ? `7${digits}` : `7${digits.slice(1)}`,
+    rejected: false,
+  };
+};
+
+const normalizeEmail = (value) => {
+  const normalizedValue = getOptionalValue(value).toLowerCase();
+
+  if (!normalizedValue) {
+    return { value: "", rejected: false };
+  }
+
+  const parts = normalizedValue.split("@");
+  if (parts.length !== 2 || parts.some((part) => part.length === 0)) {
+    return { value: "", rejected: true };
+  }
+
+  return { value: normalizedValue, rejected: false };
+};
+
+const normalizeName = (value) => {
+  const normalizedValue = getOptionalValue(value);
+
+  if (!normalizedValue) {
+    return "";
+  }
+
+  return normalizedValue
+    .split(/\s+/)
+    .map((word) => word[0].toUpperCase() + word.slice(1).toLowerCase())
+    .join(" ");
+};
 
 const getColumnFields = () =>
   new Map(
@@ -46,8 +105,21 @@ const readContactExport = async (file, columnFields) => {
 
     return record;
   });
+  let rejectedValueCount = 0;
+  const normalizedRecords = records.map((record) => {
+    const phone = normalizePhone(record.телефон);
+    const email = normalizeEmail(record.почта);
+    rejectedValueCount += Number(phone.rejected) + Number(email.rejected);
 
-  return { records, unknownColumns };
+    return {
+      ...record,
+      имя: normalizeName(record.имя),
+      телефон: phone.value,
+      почта: email.value,
+    };
+  });
+
+  return { records: normalizedRecords, unknownColumns, rejectedValueCount };
 };
 
 export const runContacts = async ({ directory }) => {
@@ -59,6 +131,7 @@ export const runContacts = async ({ directory }) => {
   const records = [];
   const unknownColumns = [];
   let exportCount = 0;
+  let rejectedValueCount = 0;
 
   for (const file of tabularFiles) {
     const result = await readContactExport(file, columnFields);
@@ -69,6 +142,7 @@ export const runContacts = async ({ directory }) => {
 
     exportCount += 1;
     records.push(...result.records);
+    rejectedValueCount += result.rejectedValueCount;
     unknownColumns.push(
       ...result.unknownColumns.map((column) => `${column} (${file.name})`),
     );
@@ -76,6 +150,7 @@ export const runContacts = async ({ directory }) => {
   }
 
   console.log(`Выгрузок прочитано: ${exportCount}, записей: ${records.length}`);
+  console.log(`Отбраковано значений: ${rejectedValueCount}`);
 
   if (unknownColumns.length > 0) {
     console.log(`Колонки без соответствия: ${unknownColumns.join(", ")}`);
